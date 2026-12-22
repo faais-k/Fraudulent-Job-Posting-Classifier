@@ -1,64 +1,86 @@
-# Fraudulent Job Posting Classifier
+# JobGuard — Fraudulent Job Posting Classifier
 
-A robust machine learning-based application designed to identify and flag fraudulent job postings. It evaluates the risk of a job description by combining statistical NLP models, semantic red-flag detection, personal data exposure risks, and employer credibility analysis.
+A machine-learning web application (Flask + scikit-learn) that flags risk signals in job postings for **decision support only** — it is **not** an automated rejection tool or proof that a posting is legitimate.
 
-## Features
+> **Security warning (Pickle / Joblib):** `fraud_job_model.pkl` and `fraud_job_meta.pkl` use Python `joblib`/`pickle` serialization. **Never load pickle files from untrusted sources.** Verify the SHA-256 hash in [MODEL_CARD.md](MODEL_CARD.md) or retrain locally with `python model.py`.
 
-* **Machine Learning Model**: Built with `scikit-learn`, the system utilizes a `LinearSVC` classifier combined with a `TfidfVectorizer` (for textual features) and `OneHotEncoder` (for categorical inputs). The dataset's class imbalance is handled using `RandomOverSampler`.
-* **Automated Red-Flag Mining**: Uses chi-square ($\chi^2$) statistic selection to automatically mine n-grams (unigrams and bigrams) most associated with fraudulent behavior. This avoids reliance on hardcoded keyword lists.
-* **Personal Data Risk Analysis**: Acts as a safeguard by checking descriptions for terms indicating unauthorized requests for personal sensitive data (e.g., CVV, Passports, Aadhaar/SSN).
-* **Employer Credibility Heuristics**: Calculates a composite 0-100 credibility score based on offline metrics like the presence of a company logo, length of company profiles, known industry presence, and matches against a configurable trusted companies list.
-* **Web Interface**: Offers a dynamic Flask-based frontend giving comprehensive reports on predictions, semantic fraud scores, discovered red-flags, and risk levels.
+## Key Features
 
-## Project Structure
+- **Calibrated Risk Scoring:** `TfidfVectorizer` (`stop_words="english"`, `max_features=10000`) + `OneHotEncoder` + `MaxAbsScaler` on numeric length/flag features → `LinearSVC(class_weight="balanced")` wrapped in `CalibratedClassifierCV(method="sigmoid", cv=3)` fit on true class priors (`fraud_job_model.pkl`, `1.35 MB`).
+- **Validated Web & JSON API:** Shared Pydantic v2 schema (`validation.py`) on both `/predict` (form) and `/predict_api` (JSON), returning structured `400` / `415` / `422` errors on bad types, invalid flags, malformed JSON, or oversized payloads.
+- **Short-Input Abstention:** Descriptions shorter than `30` characters return `status: "insufficient_information"` (`prediction: null`) instead of a confident label.
+- **Train-Only Red-Flag Mining:** `chi2` n-gram mining (`red_flags.json`) is fitted strictly on the training split (`model.py` and fold-wise inside `evaluate.py`).
+- **Offline Heuristic Signals:** Checks postings for sensitive personal-data requests (e.g., passport, bank account, SSN/Aadhaar) and computes an offline heuristic employer-credibility score (`trusted_companies.json`, profile length, logo flag). No online verification is performed.
 
-```text
-.
-├── app.py                     # Main Flask application and server logic
-├── model.py                   # Script for training the LinearSVC pipeline and mining red flags
-├── fraud_job_model.pkl        # Serialized, pre-trained ML model (joblib)
-├── fraud_job_meta.pkl         # Saved column metadata necessary for inferences
-├── red_flags.json             # Auto-generated frequent fraudulent n-grams (via Text Chi2)
-├── trusted_companies.json     # Configuration file for verified authentic employers
-├── templates/                 # HTML templates for the Web UI
-├── static/                    # Assorted CSS and JS statically served files
-└── fake_job_posting.ipynb     # Interactive Jupyter Notebook to examine and test the workflow
-```
+## Leakage-Controlled Evaluation (December 2026)
 
-> **Note:** The training dataset `fake_job_postings.csv` has been excluded from the repository. Ensure you place it in the application's root directly if you intend to execute the model-training script (`model.py`).
+Generated reproducibly by `python evaluate.py` (see [docs/EVALUATION.md](docs/EVALUATION.md) and `reports/evaluation.json`) on EMSCAD (`17,880` raw rows → `16,048` exact-deduped rows, SHA-256 `59253295...BF60`), `seeds = 42, 123, 2026`, 1,000-rep company-group bootstrap:
+
+| Evaluation Stage | n | Grouped | SVC PR-AUC (95% CI) | LogReg PR-AUC | Paired SVC − LogReg (95% CI) | Accuracy (Majority Baseline) | P / R / F1 / Spec |
+|---|---|---|---|---|---|---|---|
+| `i_random_5fold_raw` | `17,880 unique rows x 3 repetitions` | No | `0.8806` `[0.8612, 0.8980]` | `0.8632` | `+0.0174` `[+0.0096, +0.0251]` | `0.9749` (`0.9516`) | `0.6892 / 0.8784 / 0.7724 / 0.9798` |
+| `ii_random_5fold_exact_dedup` | `16,048 unique rows x 3 repetitions` | No | `0.8514` `[0.8283, 0.8732]` | `0.8146` | `+0.0368` `[+0.0279, +0.0460]` | `0.9740` (`0.9553`) | `0.6627 / 0.8512 / 0.7452 / 0.9797` |
+| **`iii_company_grouped_5fold`** | **`16,048 unique rows x 3 repetitions`** | **Yes** | **`0.5875`** `[0.4582, 0.7203]` | `0.5527` | `+0.0348` `[+0.0171, +0.0529]` | `0.9307` (`0.9553`) | `0.3588 / 0.7006 / 0.4746 / 0.9414` |
+| **`iv_neardup_merged_5fold` (`cos > 0.90`)** | **`16,048 unique rows x 3 repetitions`** | **Yes** | **`0.4704`** `[0.3205, 0.6572]` | `0.4547` | `+0.0157` `[-0.0262, +0.0780]` | `0.9314` (`0.9553`) | `0.3523 / 0.6383 / 0.4540 / 0.9451` |
+
+- **Probability calibration (`iii_company_grouped_5fold`, seed `42`, `MaxAbsScaler` + `sigmoid`, `cv=3`):** Brier score **`0.02852`** (PR-AUC **`0.6012`**), vs constant-prior reference **`0.04268`**, calibrated LogisticRegression **`0.03175`**, and uncalibrated balanced LogisticRegression **`0.06979`**.
+- **Metadata ablation (company-grouped 5-fold, 3 seeds):** `text_only` achieved PR-AUC **`0.6486`** `[0.5611, 0.7351]` (F1 `0.5960`) vs `full_features` **`0.5875`** `[0.4582, 0.7203]` (F1 `0.4746`).
+- **Default threshold:** `0.30` (configurable via `FRAUD_THRESHOLD` env var in `(0, 1)`). Notice that on raw imbalanced data, a majority-class baseline predicting "all real" achieves `0.9553` accuracy while catching zero fraud; always evaluate with PR-AUC, precision, recall, and F1.
+
+## Known Limitations
+
+- **Spoofed metadata remains effective:** Adding a polished fake company profile, logo flag, and corporate metadata to a synthetic scam (`tests/test_robustness.py`, T5) dropped its calibrated risk score from **`0.7752` (High)** to **`0.2491` (Low)**. Robustness is **not** solved.
+- **Historical dataset shift:** EMSCAD postings (~2012–2014) do not represent modern LLM-generated scams or current job boards.
+- **No external verification:** Employer credibility heuristics are purely offline.
+- **No production hardening claims:** This is a local portfolio / decision-support project; do not deploy directly to the public internet without authentication, TLS, WSGI serving (e.g., Gunicorn/Waitress), rate limiting, and monitoring.
 
 ## Getting Started
 
-### Prerequisites
-
-Ensure you have Python 3.8+ installed. It is highly recommended to use a virtual environment.
+**Supported Python:** `3.10+` (tested on `Python 3.10.11`).
 
 ```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 ```
-*(Optionally explicitly install: `flask`, `scikit-learn`, `pandas`, `imbalanced-learn`, `joblib`, `numpy`)*
 
-### 1. Training the Model (Optional)
-
-If you'd like to retrain the model and regenerate `red_flags.json`, ensure your dataset (`fake_job_postings.csv`) is in the base directory and execute:
-
-```bash
-python model.py
-```
-
-### 2. Running the Application
-
-To launch the web interface, initialize the Flask server:
+### Run the Web App
 
 ```bash
 python app.py
+# Defaults: host=127.0.0.1, port=5000, debug=False
+# Optional env vars: FLASK_HOST, FLASK_PORT, FLASK_DEBUG, FRAUD_THRESHOLD
 ```
-Afterwards, navigate to `http://127.0.0.1:5000/` in your browser.
 
-## Using the API
+### API Example (`POST /predict_api`)
 
-You can interact with the classifier via the application's `/predict_api` route explicitly utilizing JSON payloads. See `app.py` for acceptable schema values.
+```bash
+curl -X POST http://127.0.0.1:5000/predict_api \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Senior Backend Engineer",
+    "description": "Design and maintain Python REST APIs and PostgreSQL pipelines with automated tests.",
+    "has_company_logo": 1,
+    "has_questions": 1,
+    "telecommuting": 0
+  }'
+```
 
-## Dataset Acknowledgement
+Response fields: `status` (`"ok"` or `"insufficient_information"`), `prediction` (`0`, `1`, or `null`), `risk_level`, `risk_score` (`0–100`), `calibrated_probability` (`0–1`), `threshold`, `model_calibrated`.
 
-The model relies on publicly available fake employment distributions in structural formats (e.g., EMSCAD dataset). Due to file size best practices, it is ignored via `.gitignore` and handled locally.
+### Tests, Evaluation, and Retraining
+
+```bash
+pip install -r requirements-dev.txt
+pytest --cov=app --cov=validation --cov=model --cov-report=term-missing
+python evaluate.py --smoke           # fast CI smoke check (works without CSV)
+python evaluate.py                   # full evaluation (requires fake_job_postings.csv)
+python model.py                      # retrain calibrated model + train-only red_flags.json
+```
+
+See [data/README.md](data/README.md) for dataset download, expected SHA-256, and upstream license details.
+
+## License
+
+Source code is licensed under the [MIT License](LICENSE). The EMSCAD dataset is **not** included and remains governed by its own upstream license.
