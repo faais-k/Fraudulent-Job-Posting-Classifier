@@ -220,8 +220,9 @@ def main():
     print(f"Saving metadata to {META_PATH} ...")
     joblib.dump({"cat_cols": cat_cols, "num_cols": num_cols}, META_PATH)
 
-    # Generate red-flag patterns JSON for Flask app
-    generate_red_flag_patterns(df, RED_FLAGS_PATH, top_n=50)
+    # Fit chi2 red-flag mining on training split only to prevent test-set leakage
+    train_df = X_train.assign(fraudulent=y_train)
+    generate_red_flag_patterns(train_df, RED_FLAGS_PATH, top_n=50)
 
     print("Done.")
 
