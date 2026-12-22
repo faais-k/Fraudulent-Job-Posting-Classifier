@@ -20,13 +20,18 @@
 
 ## Leakage-Controlled Metrics (December 2026)
 
-From `docs/EVALUATION.md` (`evaluate.py`, `seeds = 42, 123, 2026`, `n = 16,048 unique rows x 3 repetitions`, 1,000-rep company-group bootstrap):
+From `docs/EVALUATION.md` (`evaluate.py`, `reports/reconciliation.json`, `seeds = 42, 123, 2026`, `n = 16,048 unique rows x 3 repetitions`, 1,000-rep company-group bootstrap):
 
-- **Company-grouped 5-fold (LinearSVC baseline pipeline):** PR-AUC **`0.5875`** `[0.4582, 0.7203]`, accuracy `0.9307` (majority-class baseline `0.9553`), P/R/F1/Spec `0.3588 / 0.7006 / 0.4746 / 0.9414`.
-- **Near-duplicate merged (`TF-IDF cos > 0.90`):** PR-AUC **`0.4704`** `[0.3205, 0.6572]`, accuracy `0.9314` (majority-class baseline `0.9553`), P/R/F1/Spec `0.3523 / 0.6383 / 0.4540 / 0.9451`. Paired `LinearSVC − LogisticRegression` PR-AUC diff: `+0.0157 [-0.0262, +0.0780]` (CI includes zero).
-- **Calibrated `LinearSVC` — text-only served architecture (`text_all`, `sigmoid`, `cv=3`, seed 42, 5-fold company-grouped OOF):** PR-AUC **`0.6138`**, ROC-AUC **`0.9138`**, Brier score **`0.02660`** (vs full-feature calibrated `LinearSVC` PR-AUC `0.6012` / Brier `0.02852`, constant-prior `0.04268`, calibrated LogReg `0.03175`, uncalibrated balanced LogReg `0.06979`).
-- **Served model grouped holdout (single split fold 0, seed 42, `n=2,822`):** PR-AUC `0.8015`, Brier `0.01992` (do not cite single-fold holdout in place of 5-fold CV above).
-- **Text-only metadata ablation (uncalibrated, company-grouped 5-fold, 3 seeds):** PR-AUC **`0.6486`** `[0.5611, 0.7351]` vs full-feature `0.5875` `[0.4582, 0.7203]`.
+- **Company-grouped 5-fold (`uncalibrated LinearSVC, ROS, full_features, passthrough`):** PR-AUC **`0.5875`** `[0.4582, 0.7203]`, accuracy `0.9307` (majority-class baseline `0.9553`), P/R/F1/Spec `0.3588 / 0.7006 / 0.4746 / 0.9414`.
+- **Near-duplicate merged (`TF-IDF cos > 0.90`, `uncalibrated LinearSVC, ROS, full_features, passthrough`):** PR-AUC **`0.4704`** `[0.3205, 0.6572]`, accuracy `0.9314` (majority-class baseline `0.9553`), P/R/F1/Spec `0.3523 / 0.6383 / 0.4540 / 0.9451`. Paired `LinearSVC − LogisticRegression` PR-AUC diff: `+0.0157 [-0.0262, +0.0780]` (CI includes zero).
+- **Served architecture — `calibrated LinearSVC (balanced, sigmoid cv=3, text_only)` (company-grouped 5-fold):** 3-seed pooled PR-AUC **`0.6169`** `[0.5075, 0.7248]`, Brier **`0.02634`** (vs `calibrated LinearSVC (balanced, full_features MaxAbsScaler)` PR-AUC `0.6075` `[0.4774, 0.7434]` / Brier `0.02833`, constant-prior `0.04268`; seed 42 single-pass: `text_only` PR-AUC `0.6138`, ROC-AUC `0.9138`, Brier `0.02660` vs `full_features MaxAbsScaler` `0.6012` / `0.02852`, `calibrated LogReg` `0.03175`, `uncalibrated balanced LogReg` `0.06979`).
+- **Paired `text_only − full_features` PR-AUC (company-grouped 5-fold, 3 seeds, 1,000-rep company-group bootstrap):**
+  - `calibrated LinearSVC (balanced, text_only − full_features MaxAbsScaler)`: **`+0.0093 [-0.0821, +0.0792]`** (CI includes zero).
+  - `uncalibrated LinearSVC (ROS, text_only − full_features MaxAbsScaler)`: **`+0.0126 [-0.0614, +0.0734]`** (CI includes zero).
+  - `uncalibrated LinearSVC (ROS, text_only − full_features passthrough)`: **`+0.0694 [-0.0332, +0.1563]`** (CI includes zero).
+  - Selecting `text_only=True` is driven by **spoofed-metadata resistance** and clean convergence, not a statistically significant PR-AUC gain.
+- **Served model grouped holdout (`calibrated LinearSVC, text_only`, single split fold 0, seed 42, `n=2,822`):** PR-AUC `0.8015`, Brier `0.01992` (do not cite single-fold holdout in place of 5-fold CV above).
+- **Reconciliation with independent audit (`16,066` unstripped rows / `4,795` groups):** see `docs/EVALUATION.md` for the `dedup × scaler` attribution table and unscaled calibration collapse (`0.1612` / fold-0 `0.1655` → `0.8071` with `MaxAbsScaler`).
 
 ## Intended Use
 

@@ -72,3 +72,42 @@ def test_result_template_uses_risk_score_wording_not_certainty(client):
     assert "verified: legitimate posting" not in html
     assert "risk score" in html
     assert "decision support" in html or "decision-support" in html
+
+
+@pytest.mark.parametrize("text_only", [True, False])
+def test_calibration_keeps_pr_auc_within_0_05_of_uncalibrated(text_only):
+    """Regression: unscaled numeric lengths collapsed CalibratedClassifierCV PR-AUC (~0.16).
+
+    Guards both text-only (served) and MaxAbsScaler full-feature calibrated pipelines.
+    """
+    from sklearn.base import clone
+    from sklearn.metrics import average_precision_score
+    from sklearn.model_selection import StratifiedGroupKFold
+
+    from evaluate import CAT_COLS, NUM_COLS, assign_company_groups, make_synthetic_smoke_df
+    from model import build_calibrated_pipeline
+
+    df = make_synthetic_smoke_df(n_rows=360, seed=42)
+    # Widen length scales to mimic real EMSCAD character counts (up to ~12k chars).
+    df["desc_len"] = df["desc_len"] * 40
+    df["profile_len"] = df["profile_len"] * 40
+    groups = assign_company_groups(df)
+    X = df[["text_all"] + CAT_COLS + NUM_COLS]
+    y = df["fraudulent"].astype(int).to_numpy()
+
+    sgkf = StratifiedGroupKFold(n_splits=3, shuffle=True, random_state=42)
+    tr, va = next(sgkf.split(X, y, groups))
+
+    cal_pipe = build_calibrated_pipeline(CAT_COLS, NUM_COLS, seed=42, cv=3, text_only=text_only)
+    uncal_pipe = clone(cal_pipe.estimator)
+
+    uncal_pipe.fit(X.iloc[tr], y[tr])
+    cal_pipe.fit(X.iloc[tr], y[tr])
+
+    uncal_pr = average_precision_score(y[va], uncal_pipe.decision_function(X.iloc[va]))
+    cal_pr = average_precision_score(y[va], cal_pipe.predict_proba(X.iloc[va])[:, 1])
+
+    assert abs(cal_pr - uncal_pr) <= 0.05, (
+        f"Calibration shifted PR-AUC too far (text_only={text_only}): "
+        f"uncal={uncal_pr:.4f}, cal={cal_pr:.4f}, delta={cal_pr - uncal_pr:+.4f}"
+    )
