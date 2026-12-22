@@ -10,7 +10,7 @@
 
             <div class="classification-card">
                 <div class="classification-header">
-                    {% if label == "Fraudulent" %}
+                    {% if label == "Elevated Risk" or label == "Fraudulent" %}
                     <div class="classification-badge fraud">
                         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
@@ -18,8 +18,8 @@
                             <line x1="12" y1="17" x2="12.01" y2="17"/>
                         </svg>
                         <div class="badge-content">
-                            <span class="badge-title">Fraudulent Job Posting</span>
-                            <span class="badge-subtitle">High Risk Detected</span>
+                            <span class="badge-title">Elevated Risk Indicators</span>
+                            <span class="badge-subtitle">Decision Support — Verify Carefully</span>
                         </div>
                     </div>
                     {% else %}
@@ -29,15 +29,15 @@
                             <polyline points="22 4 12 14.01 9 11.01"/>
                         </svg>
                         <div class="badge-content">
-                            <span class="badge-title">Legitimate Job Posting</span>
-                            <span class="badge-subtitle">Verified Safe</span>
+                            <span class="badge-title">Lower Risk Indicators</span>
+                            <span class="badge-subtitle">Decision Support — Not a Guarantee</span>
                         </div>
                     </div>
                     {% endif %}
                 </div>
                 
-                <div class="classification-message {% if label == 'Fraudulent' %}fraud{% else %}legitimate{% endif %}">
-                    {% if label == "Fraudulent" %}
+                <div class="classification-message {% if label in ['Elevated Risk', 'Fraudulent'] %}fraud{% else %}legitimate{% endif %}">
+                    {% if label == "Elevated Risk" or label == "Fraudulent" %}
                     <div class="message-icon">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
@@ -46,8 +46,8 @@
                         </svg>
                     </div>
                     <div class="message-content">
-                        <h3>Warning: Potential Fraud Detected</h3>
-                        <p>Our AI analysis indicates characteristics commonly associated with fraudulent listings. Please exercise caution and verify details through official channels before proceeding.</p>
+                        <h3>Caution: Elevated Fraud Risk Signals</h3>
+                        <p>This risk score reflects patterns associated with fraudulent postings in historical EMSCAD data. Treat this as decision support only and verify details independently.</p>
                     </div>
                     {% else %}
                     <div class="message-icon">
@@ -57,8 +57,8 @@
                         </svg>
                     </div>
                     <div class="message-content">
-                        <h3>Verified: Legitimate Posting</h3>
-                        <p>Based on our analysis, this posting shows characteristics consistent with legitimate listings. However, we still recommend verifying company details before applying.</p>
+                        <h3>Lower Risk Score (Not a Guarantee)</h3>
+                        <p>Fewer historical fraud signals were detected, but polished scams can evade statistical models. This is a decision-support estimate only — always verify the employer independently.</p>
                     </div>
                     {% endif %}
                 </div>
@@ -174,7 +174,7 @@
                             <line x1="12" y1="9" x2="12" y2="13"/>
                             <line x1="12" y1="17" x2="12.01" y2="17"/>
                         </svg>
-                        <h4>Semantic Fraud Score</h4>
+                        <h4>Model Risk Score</h4>
                     </div>
                     <div class="score-display">
                         <div class="circular-progress" data-score="{{ fraud_semantic_score }}" data-type="fraud">
@@ -190,11 +190,14 @@
                     </div>
                     <div class="score-interpretation">
                         {% if fraud_semantic_score >= 70 %}
-                        <p class="score-bad">High fraud likelihood detected</p>
-                        {% elif fraud_semantic_score >= 40 %}
-                        <p class="score-warning">Moderate fraud indicators present</p>
+                        <p class="score-bad">Elevated risk score (threshold: {{ "%.2f"|format(threshold) }})</p>
+                        {% elif fraud_semantic_score >= (threshold * 100) %}
+                        <p class="score-warning">Moderate risk score (threshold: {{ "%.2f"|format(threshold) }})</p>
                         {% else %}
-                        <p class="score-good">Low fraud likelihood</p>
+                        <p class="score-good">Lower risk score (threshold: {{ "%.2f"|format(threshold) }})</p>
+                        {% endif %}
+                        {% if calibrated_probability is not none %}
+                        <p style="font-size: 0.8rem; color: var(--color-text-secondary); margin-top: 0.25rem;">Calibrated probability: {{ "%.1f"|format(calibrated_probability * 100) }}% (sigmoid Platt scaling)</p>
                         {% endif %}
                     </div>
                 </div>

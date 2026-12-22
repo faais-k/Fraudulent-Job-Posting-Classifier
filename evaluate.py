@@ -191,7 +191,9 @@ def build_classifier(
     transformers: list[tuple[str, Any, Any]] = [("text", vec, text_col)]
     if not text_only:
         transformers.append(("categorical", OneHotEncoder(handle_unknown="ignore"), cat_cols))
-        num_transformer: Any = MaxAbsScaler() if model_name == "logreg" else "passthrough"
+        num_transformer: Any = (
+            MaxAbsScaler() if model_name in {"logreg", "svc_balanced"} else "passthrough"
+        )
         transformers.append(("numeric", num_transformer, num_cols))
 
     preprocessor = ColumnTransformer(transformers=transformers)

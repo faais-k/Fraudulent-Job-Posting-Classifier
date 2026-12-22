@@ -21,6 +21,73 @@ model = joblib.load(model_path)
 meta = joblib.load(meta_path)
 cat_cols = meta["cat_cols"]
 num_cols = meta["num_cols"]
+DEFAULT_THRESHOLD = float(meta.get("default_threshold", 0.30))
+
+
+def get_fraud_threshold() -> float:
+    """Return configured classification threshold in (0, 1), defaulting safely."""
+    raw = os.getenv("FRAUD_THRESHOLD", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if 0.0 < val < 1.0:
+                return val
+        except ValueError:
+            pass
+    return DEFAULT_THRESHOLD
+
+
+def score_posting(X_new: pd.DataFrame) -> dict:
+    """Compute calibrated probability (when supported), risk score, and prediction."""
+    threshold = get_fraud_threshold()
+    if hasattr(model, "predict_proba"):
+        prob = float(model.predict_proba(X_new)[0, 1])
+        risk_score = round(prob * 100.0, 1)
+        base_pred = int(prob >= threshold)
+        if prob >= 0.70:
+            risk_level_short = "High"
+            risk_level_long = "High – Elevated Fraud Risk Indicators"
+        elif prob >= threshold:
+            risk_level_short = "Medium"
+            risk_level_long = "Medium – Moderate Risk Indicators (Review Carefully)"
+        else:
+            risk_level_short = "Low"
+            risk_level_long = "Low – Lower Risk Indicators (Not a Guarantee)"
+        return {
+            "prediction": base_pred,
+            "calibrated_probability": round(prob, 4),
+            "risk_score": risk_score,
+            "threshold": threshold,
+            "model_calibrated": True,
+            "risk_level_short": risk_level_short,
+            "risk_level_long": risk_level_long,
+        }
+
+    # Backwards-compatible fallback for uncalibrated decision_function models
+    margin = float(model.decision_function(X_new)[0])
+    clipped = max(min(margin, 5.0), -5.0)
+    risk_score = round((clipped + 5.0) / 10.0 * 100.0, 1)
+    if margin > 0.8:
+        base_pred = 1
+        risk_level_short = "High"
+        risk_level_long = "High – Elevated Fraud Risk Indicators"
+    elif margin < -0.8:
+        base_pred = 0
+        risk_level_short = "Low"
+        risk_level_long = "Low – Lower Risk Indicators (Not a Guarantee)"
+    else:
+        base_pred = int(model.predict(X_new)[0])
+        risk_level_short = "Medium"
+        risk_level_long = "Medium – Moderate Risk Indicators (Review Carefully)"
+    return {
+        "prediction": base_pred,
+        "calibrated_probability": None,
+        "risk_score": risk_score,
+        "threshold": threshold,
+        "model_calibrated": False,
+        "risk_level_short": risk_level_short,
+        "risk_level_long": risk_level_long,
+    }
 
 app = Flask(__name__)
 
@@ -180,38 +247,19 @@ def predict():
         else:
             personal_risk = "Low"
 
-        # Model confidence & risk level
-        score = float(model.decision_function(X_new)[0])
+        # Model calibrated probability & risk level (decision support only)
+        scored = score_posting(X_new)
+        base_pred = scored["prediction"]
+        risk_level = scored["risk_level_long"]
+        fraud_semantic_score = scored["risk_score"]
 
-        high_thr = 0.8
-        low_thr = -0.8
-
-        if score > high_thr:
-            base_pred = 1
-            risk_level = "High – Strong Fraud Indicators"
-        elif score < low_thr:
-            base_pred = 0
-            risk_level = "Low – Likely Genuine"
-        else:
-            base_pred = int(model.predict(X_new)[0])
-            risk_level = "Medium – Suspicious / Low Confidence"
-
-        # Semantic fraud score (0-100) based on SVM margin
-        # Clamp score to a reasonable range, e.g., [-5, 5]
-        max_abs_margin = 5.0
-        clipped = max(min(score, max_abs_margin), -max_abs_margin)
-        # Map [-max_abs_margin, max_abs_margin] -> [0, 100]
-        fraud_semantic_score = (clipped + max_abs_margin) / (2 * max_abs_margin) * 100
-        fraud_semantic_score = round(fraud_semantic_score, 1)
-
-
-        # Force Fraud Classification if Personal Data Requested
+        # Flag as elevated risk if sensitive personal data is requested
         if personal_hits:
             base_pred = 1
-            risk_level = "High – This posting requests sensitive personal information"
+            risk_level = "High – Posting requests sensitive personal information"
 
         # Make sure label is consistent with final base_pred
-        label = "Fraudulent" if base_pred == 1 else "Real"
+        label = "Elevated Risk" if base_pred == 1 else "Lower Risk"
 
         # Employer credibility score (0-100)
         employer_name = title
@@ -230,6 +278,9 @@ def predict():
                                personal_risk=personal_risk,
                                risk_level=risk_level,
                                fraud_semantic_score=fraud_semantic_score,
+                               calibrated_probability=scored["calibrated_probability"],
+                               threshold=scored["threshold"],
+                               model_calibrated=scored["model_calibrated"],
                                employer_credibility=employer_credibility)
 
 
@@ -263,18 +314,15 @@ def predict_api():
 
     X_new = pd.DataFrame([posting.to_feature_row()])
 
-    score = float(model.decision_function(X_new)[0])
-
-    if score > 0.8:
-        risk_level = "High"
-    elif score < -0.8:
-        risk_level = "Low"
-    else:
-        risk_level = "Medium"
+    scored = score_posting(X_new)
 
     return jsonify({
-        "prediction": int(model.predict(X_new)[0]),
-        "risk_level": risk_level
+        "prediction": scored["prediction"],
+        "risk_level": scored["risk_level_short"],
+        "risk_score": scored["risk_score"],
+        "calibrated_probability": scored["calibrated_probability"],
+        "threshold": scored["threshold"],
+        "model_calibrated": scored["model_calibrated"],
     })
 
 

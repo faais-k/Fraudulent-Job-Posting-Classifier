@@ -41,7 +41,7 @@
 |---|---|---|
 | Constant prior `p(1-p)` | `0.04268` | — |
 | Uncalibrated balanced LogisticRegression | `0.06979` | — |
-| Calibrated LinearSVC (`sigmoid`, cv=3) | `0.04057` | `0.1612` |
+| Calibrated LinearSVC (`sigmoid`, cv=3) | `0.02852` | `0.6012` |
 | Calibrated LogisticRegression (`sigmoid`, cv=3) | `0.03175` | — |
 
 ## Metadata Ablation (Company-Grouped, Text-Only vs Full)

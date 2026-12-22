@@ -624,11 +624,11 @@
   "calibration_summary": {
     "seed": 42,
     "constant_prior_brier": 0.04268,
-    "calibrated_svc_sigmoid_cv3_brier": 0.04057,
+    "calibrated_svc_sigmoid_cv3_brier": 0.02852,
     "calibrated_logreg_sigmoid_cv3_brier": 0.03175,
     "uncalibrated_balanced_logreg_brier": 0.06979,
-    "calibrated_svc_pr_auc": 0.1612,
-    "note": "Calibrated models fit Platt sigmoid (cv=3) on true class priors inside each training fold."
+    "calibrated_svc_pr_auc": 0.6012,
+    "note": "Calibrated LinearSVC uses MaxAbsScaler on numeric columns and Platt sigmoid (cv=3) on true class priors."
   },
   "ablation_text_only": {
     "stage": "ablation_text_only_company_grouped",
