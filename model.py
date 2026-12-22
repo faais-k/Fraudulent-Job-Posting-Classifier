@@ -166,20 +166,22 @@ def generate_red_flag_patterns(df: pd.DataFrame,
     print(f"Saved top {len(top_terms)} red-flag patterns to {output_path}")
 
 
-def build_calibrated_pipeline(cat_cols, num_cols, seed: int = 42, cv: int = 3) -> CalibratedClassifierCV:
-    """Create a Platt-calibrated (sigmoid) LinearSVC pipeline with scaled numeric features.
+def build_calibrated_pipeline(cat_cols, num_cols, seed: int = 42, cv: int = 3, text_only: bool = True) -> CalibratedClassifierCV:
+    """Create a Platt-calibrated (sigmoid) LinearSVC pipeline.
 
-    Scaling numeric length columns prevents Liblinear convergence failures under
-    class_weight='balanced', and calibrating on the true class prior yields
-    reliable probabilities suitable for risk scoring.
+    Defaults to text_only=True because company-grouped CV showed metadata/length
+    features slightly lowered PR-AUC (0.6012 vs 0.6138), worsened Brier score
+    (0.02852 vs 0.02660), and allowed spoofed legitimate metadata to flip a
+    scam probe from 0.7208 (High) to 0.1666 (Low). With text_only=True, the
+    same spoofed-metadata probe stayed at 0.8118 (delta -0.0533).
     """
-    preprocessor = ColumnTransformer(
-        transformers=[
-            ("text", TfidfVectorizer(stop_words="english", max_features=10000), "text_all"),
-            ("categorical", OneHotEncoder(handle_unknown="ignore"), cat_cols),
-            ("numeric", MaxAbsScaler(), num_cols),
-        ]
-    )
+    transformers = [
+        ("text", TfidfVectorizer(stop_words="english", max_features=10000), "text_all"),
+    ]
+    if not text_only:
+        transformers.append(("categorical", OneHotEncoder(handle_unknown="ignore"), cat_cols))
+        transformers.append(("numeric", MaxAbsScaler(), num_cols))
+    preprocessor = ColumnTransformer(transformers=transformers)
     base = Pipeline(
         steps=[
             ("preprocess", preprocessor),
@@ -246,8 +248,8 @@ def main():
     X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
     y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
 
-    print("Building calibrated pipeline (sigmoid, cv=3, true class prior)...")
-    model = build_calibrated_pipeline(cat_cols, num_cols, seed=42, cv=3)
+    print("Building calibrated text-only pipeline (sigmoid, cv=3, true class prior)...")
+    model = build_calibrated_pipeline(cat_cols, num_cols, seed=42, cv=3, text_only=True)
 
     print("Training model...")
     model.fit(X_train, y_train)
@@ -265,6 +267,7 @@ def main():
     meta = {
         "cat_cols": cat_cols,
         "num_cols": num_cols,
+        "text_only": True,
         "calibrated": True,
         "calibration_method": "sigmoid",
         "calibration_cv": 3,

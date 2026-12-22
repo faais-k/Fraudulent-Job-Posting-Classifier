@@ -112,6 +112,9 @@ def test_perturbations_do_not_crash_and_are_measurable(client):
     assert clean["status"] == "ok" and 0.0 <= clean["calibrated_probability"] <= 1.0
     assert typo["status"] == "ok" and 0.0 <= typo["calibrated_probability"] <= 1.0
     assert spoofed["status"] == "ok" and 0.0 <= spoofed["calibrated_probability"] <= 1.0
+    # Text-only calibrated model must resist spoofed metadata flipping this probe below threshold
+    assert spoofed["prediction"] == 1
+    assert spoofed["calibrated_probability"] >= clean["threshold"]
     # Truncated below MIN_DESCRIPTION_CHARS must abstain rather than output a confident label
     assert truncated["status"] == "insufficient_information"
     assert truncated["prediction"] is None

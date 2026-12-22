@@ -6,7 +6,7 @@ A machine-learning web application (Flask + scikit-learn) that flags risk signal
 
 ## Key Features
 
-- **Calibrated Risk Scoring:** `TfidfVectorizer` (`stop_words="english"`, `max_features=10000`) + `OneHotEncoder` + `MaxAbsScaler` on numeric length/flag features → `LinearSVC(class_weight="balanced")` wrapped in `CalibratedClassifierCV(method="sigmoid", cv=3)` fit on true class priors (`fraud_job_model.pkl`, `1.35 MB`).
+- **Calibrated Text-Only Risk Scoring:** `TfidfVectorizer` (`stop_words="english"`, `max_features=10000`) on combined text (`text_all`) → `LinearSVC(class_weight="balanced")` wrapped in `CalibratedClassifierCV(method="sigmoid", cv=3)` fit on true class priors (`fraud_job_model.pkl`, `1.33 MB`). Structured metadata/length flags are excluded from the classifier so spoofed logo/experience/profile-length fields cannot flip predictions.
 - **Validated Web & JSON API:** Shared Pydantic v2 schema (`validation.py`) on both `/predict` (form) and `/predict_api` (JSON), returning structured `400` / `415` / `422` errors on bad types, invalid flags, malformed JSON, or oversized payloads.
 - **Short-Input Abstention:** Descriptions shorter than `30` characters return `status: "insufficient_information"` (`prediction: null`) instead of a confident label.
 - **Train-Only Red-Flag Mining:** `chi2` n-gram mining (`red_flags.json`) is fitted strictly on the training split (`model.py` and fold-wise inside `evaluate.py`).
@@ -23,13 +23,13 @@ Generated reproducibly by `python evaluate.py` (see [docs/EVALUATION.md](docs/EV
 | **`iii_company_grouped_5fold`** | **`16,048 unique rows x 3 repetitions`** | **Yes** | **`0.5875`** `[0.4582, 0.7203]` | `0.5527` | `+0.0348` `[+0.0171, +0.0529]` | `0.9307` (`0.9553`) | `0.3588 / 0.7006 / 0.4746 / 0.9414` |
 | **`iv_neardup_merged_5fold` (`cos > 0.90`)** | **`16,048 unique rows x 3 repetitions`** | **Yes** | **`0.4704`** `[0.3205, 0.6572]` | `0.4547` | `+0.0157` `[-0.0262, +0.0780]` | `0.9314` (`0.9553`) | `0.3523 / 0.6383 / 0.4540 / 0.9451` |
 
-- **Probability calibration (`iii_company_grouped_5fold`, seed `42`, `MaxAbsScaler` + `sigmoid`, `cv=3`):** Brier score **`0.02852`** (PR-AUC **`0.6012`**), vs constant-prior reference **`0.04268`**, calibrated LogisticRegression **`0.03175`**, and uncalibrated balanced LogisticRegression **`0.06979`**.
+- **Probability calibration (`iii_company_grouped_5fold`, seed `42`, `sigmoid`, `cv=3`):** Served **text-only** calibrated `LinearSVC` achieved PR-AUC **`0.6138`**, ROC-AUC **`0.9138`**, Brier score **`0.02660`**, outperforming the full-feature calibrated `LinearSVC` (PR-AUC `0.6012`, Brier **`0.02852`**), constant-prior reference (**`0.04268`**), calibrated LogisticRegression (**`0.03175`**), and uncalibrated balanced LogisticRegression (**`0.06979`**).
 - **Metadata ablation (company-grouped 5-fold, 3 seeds):** `text_only` achieved PR-AUC **`0.6486`** `[0.5611, 0.7351]` (F1 `0.5960`) vs `full_features` **`0.5875`** `[0.4582, 0.7203]` (F1 `0.4746`).
 - **Default threshold:** `0.30` (configurable via `FRAUD_THRESHOLD` env var in `(0, 1)`). Notice that on raw imbalanced data, a majority-class baseline predicting "all real" achieves `0.9553` accuracy while catching zero fraud; always evaluate with PR-AUC, precision, recall, and F1.
 
 ## Known Limitations
 
-- **Spoofed metadata remains effective:** Adding a polished fake company profile, logo flag, and corporate metadata to a synthetic scam (`tests/test_robustness.py`, T5) dropped its calibrated risk score from **`0.7752` (High)** to **`0.2491` (Low)**. Robustness is **not** solved.
+- **Residual spoofed-text sensitivity:** Switching the served model to text-only (`text_all`) reduced the synthetic spoofed-metadata probe drop (`tests/test_robustness.py`, T5) from `0.7752 → 0.2491` (`-0.5261`, flipped to Low) to **`0.8819 → 0.8631`** (`-0.0188`, remained High; 5-fold CV mean drop `-0.5543 → -0.0533`). Because `company_profile` text is still concatenated inside `text_all`, crafted fake prose can still shift the score. Robustness is **not** solved.
 - **Historical dataset shift:** EMSCAD postings (~2012–2014) do not represent modern LLM-generated scams or current job boards.
 - **No external verification:** Employer credibility heuristics are purely offline.
 - **No production hardening claims:** This is a local portfolio / decision-support project; do not deploy directly to the public internet without authentication, TLS, WSGI serving (e.g., Gunicorn/Waitress), rate limiting, and monitoring.
