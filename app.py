@@ -330,5 +330,13 @@ def predict_api():
     })
 
 
+def get_server_config() -> dict:
+    """Resolve Flask runtime configuration with safe localhost, non-debug defaults."""
+    debug = os.getenv("FLASK_DEBUG", "false").lower() in {"1", "true", "yes"}
+    host = os.getenv("FLASK_HOST", "127.0.0.1")
+    port = int(os.getenv("FLASK_PORT", "5000"))
+    return {"host": host, "port": port, "debug": debug}
+
+
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(**get_server_config())
