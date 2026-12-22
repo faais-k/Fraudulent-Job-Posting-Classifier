@@ -1,9 +1,13 @@
 from flask import Flask, request, jsonify, render_template
+from pydantic import ValidationError
+from werkzeug.exceptions import BadRequest
 import joblib
 import pandas as pd
 import os
 import json
 import difflib
+
+from validation import JobPostingInput, format_validation_errors
 
 
 # Load model and metadata
@@ -128,60 +132,32 @@ def home():
 @app.route("/predict", methods=["POST"])
 def predict():
     try:
-        # Read form fields
-        title = request.form.get("title", "").strip()
-        description = request.form.get("description", "").strip()
-        requirements = request.form.get("requirements", "").strip()
-        company_profile = request.form.get("company_profile", "").strip()
-        benefits = request.form.get("benefits", "").strip()
+        # Validate form fields with shared Pydantic schema
+        raw_form = {k: request.form.get(k) for k in request.form.keys()}
+        try:
+            posting = JobPostingInput.model_validate(raw_form)
+        except ValidationError as exc:
+            details = format_validation_errors(exc)
+            msg = "; ".join(f"{d['field']}: {d['message']}" for d in details)
+            return render_template("index.html", error=f"Invalid input — {msg}"), 422
 
-        employment_type = request.form.get("employment_type", "Unknown").strip()
-        required_experience = request.form.get("required_experience", "Unknown").strip()
-        required_education = request.form.get("required_education", "Unknown").strip()
-        industry = request.form.get("industry", "Unknown").strip()
-        function = request.form.get("function", "Unknown").strip()
-
-        has_company_logo = int(request.form.get("has_company_logo", "0"))
-        has_questions = int(request.form.get("has_questions", "0"))
-        telecommuting = int(request.form.get("telecommuting", "0"))
-
-        # Combine text
-        text_all = " ".join([
-            title,
-            description,
-            requirements,
-            company_profile,
-            benefits
-        ]).strip()
-
-        # Create length-based features
-        desc_len = len(description)
-        req_len = len(requirements)
-        profile_len = len(company_profile)
-        benefits_len = len(benefits)
+        title = posting.title
+        company_profile = posting.company_profile
+        industry = posting.industry
+        has_company_logo = posting.has_company_logo
+        telecommuting = posting.telecommuting
+        text_all = posting.combined_text()
 
         # Basic validation
         words = text_all.split()
         if len(words) < 5 or len(text_all) < 30:
-            return render_template("index.html", 
-                error="Input too short or low-information. Please provide a proper job description.")
+            return render_template(
+                "index.html",
+                error="Input too short or low-information. Please provide a proper job description.",
+            ), 400
 
         # Build dataframe for model
-        X_new = pd.DataFrame([{
-            "text_all": text_all,
-            "employment_type": employment_type,
-            "required_experience": required_experience,
-            "required_education": required_education,
-            "industry": industry,
-            "function": function,
-            "has_company_logo": has_company_logo,
-            "has_questions": has_questions,
-            "telecommuting": telecommuting,
-            "desc_len": desc_len,
-            "req_len": req_len,
-            "profile_len": profile_len,
-            "benefits_len": benefits_len
-        }])
+        X_new = pd.DataFrame([posting.to_feature_row()])
 
         # Red flag phrase scanning
         text_lower = text_all.lower()
@@ -267,53 +243,25 @@ def predict():
 # API Route
 @app.route("/predict_api", methods=["POST"])
 def predict_api():
+    if not request.is_json:
+        return jsonify({"error": "Request Content-Type must be application/json."}), 415
 
-    data = request.get_json(force=True)
+    try:
+        data = request.get_json(silent=False)
+    except BadRequest:
+        return jsonify({"error": "Malformed JSON payload."}), 400
 
-    title = data.get("title", "")
-    description = data.get("description", "")
-    requirements = data.get("requirements", "")
-    company_profile = data.get("company_profile", "")
-    benefits = data.get("benefits", "")
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON payload must be an object."}), 400
 
-    employment_type = data.get("employment_type", "Unknown")
-    required_experience = data.get("required_experience", "Unknown")
-    required_education = data.get("required_education", "Unknown")
-    industry = data.get("industry", "Unknown")
-    function = data.get("function", "Unknown")
+    try:
+        posting = JobPostingInput.model_validate(data)
+    except ValidationError as exc:
+        return jsonify(
+            {"error": "Validation failed", "details": format_validation_errors(exc)}
+        ), 422
 
-    has_company_logo = int(data.get("has_company_logo", 1))
-    has_questions = int(data.get("has_questions", 0))
-    telecommuting = int(data.get("telecommuting", 0))
-
-    text_all = " ".join([
-        title,
-        description,
-        requirements,
-        company_profile,
-        benefits
-    ]).strip()
-
-    desc_len = len(description)
-    req_len = len(requirements)
-    profile_len = len(company_profile)
-    benefits_len = len(benefits)
-
-    X_new = pd.DataFrame([{
-        "text_all": text_all,
-        "employment_type": employment_type,
-        "required_experience": required_experience,
-        "required_education": required_education,
-        "industry": industry,
-        "function": function,
-        "has_company_logo": has_company_logo,
-        "has_questions": has_questions,
-        "telecommuting": telecommuting,
-        "desc_len": desc_len,
-        "req_len": req_len,
-        "profile_len": profile_len,
-        "benefits_len": benefits_len
-    }])
+    X_new = pd.DataFrame([posting.to_feature_row()])
 
     score = float(model.decision_function(X_new)[0])
 
