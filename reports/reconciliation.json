@@ -1,0 +1,271 @@
+{
+  "dataset_sha256": "59253295129D8B6A27607F9904F7D4DDF4DBB0EE35E079C7EB51B58B5E62BF60",
+  "seeds": [
+    42,
+    123,
+    2026
+  ],
+  "n_bootstrap_reps": 1000,
+  "dedup_summary": {
+    "strip_16048": {
+      "rows": 16048,
+      "co_groups": 4791,
+      "neardup_stats": {
+        "threshold": 0.9,
+        "edges_above_threshold": 26767,
+        "groups_before": 4791,
+        "groups_after": 4365
+      }
+    },
+    "raw_16066": {
+      "rows": 16066,
+      "co_groups": 4795,
+      "neardup_stats": {
+        "threshold": 0.9,
+        "edges_above_threshold": 26867,
+        "groups_before": 4795,
+        "groups_after": 4366
+      }
+    }
+  },
+  "c1_reconciliation": [
+    {
+      "dedup": "strip_16048",
+      "n_unique_rows": 16048,
+      "n_repetitions": 3,
+      "stage": "ii_random_5fold_exact_dedup",
+      "scaler": "passthrough",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.8442,
+      "fold_mean_pr_auc": 0.848,
+      "ci95": [
+        0.8201,
+        0.8659
+      ]
+    },
+    {
+      "dedup": "strip_16048",
+      "n_unique_rows": 16048,
+      "n_repetitions": 3,
+      "stage": "ii_random_5fold_exact_dedup",
+      "scaler": "MaxAbsScaler",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.8812,
+      "fold_mean_pr_auc": 0.8812,
+      "ci95": [
+        0.8619,
+        0.8991
+      ]
+    },
+    {
+      "dedup": "strip_16048",
+      "n_unique_rows": 16048,
+      "n_repetitions": 3,
+      "stage": "iii_company_grouped_5fold",
+      "scaler": "passthrough",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.5792,
+      "fold_mean_pr_auc": 0.6367,
+      "ci95": [
+        0.4354,
+        0.7244
+      ]
+    },
+    {
+      "dedup": "strip_16048",
+      "n_unique_rows": 16048,
+      "n_repetitions": 3,
+      "stage": "iii_company_grouped_5fold",
+      "scaler": "MaxAbsScaler",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.636,
+      "fold_mean_pr_auc": 0.6741,
+      "ci95": [
+        0.5146,
+        0.7618
+      ]
+    },
+    {
+      "dedup": "strip_16048",
+      "n_unique_rows": 16048,
+      "n_repetitions": 3,
+      "stage": "iv_neardup_merged_5fold",
+      "scaler": "passthrough",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.471,
+      "fold_mean_pr_auc": 0.5386,
+      "ci95": [
+        0.3145,
+        0.6635
+      ]
+    },
+    {
+      "dedup": "strip_16048",
+      "n_unique_rows": 16048,
+      "n_repetitions": 3,
+      "stage": "iv_neardup_merged_5fold",
+      "scaler": "MaxAbsScaler",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.485,
+      "fold_mean_pr_auc": 0.5567,
+      "ci95": [
+        0.3263,
+        0.687
+      ]
+    },
+    {
+      "dedup": "raw_16066",
+      "n_unique_rows": 16066,
+      "n_repetitions": 3,
+      "stage": "ii_random_5fold_exact_dedup",
+      "scaler": "passthrough",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.8497,
+      "fold_mean_pr_auc": 0.8535,
+      "ci95": [
+        0.8255,
+        0.8722
+      ]
+    },
+    {
+      "dedup": "raw_16066",
+      "n_unique_rows": 16066,
+      "n_repetitions": 3,
+      "stage": "ii_random_5fold_exact_dedup",
+      "scaler": "MaxAbsScaler",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.8777,
+      "fold_mean_pr_auc": 0.8781,
+      "ci95": [
+        0.8579,
+        0.8967
+      ]
+    },
+    {
+      "dedup": "raw_16066",
+      "n_unique_rows": 16066,
+      "n_repetitions": 3,
+      "stage": "iii_company_grouped_5fold",
+      "scaler": "passthrough",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.6137,
+      "fold_mean_pr_auc": 0.6431,
+      "ci95": [
+        0.493,
+        0.7424
+      ]
+    },
+    {
+      "dedup": "raw_16066",
+      "n_unique_rows": 16066,
+      "n_repetitions": 3,
+      "stage": "iii_company_grouped_5fold",
+      "scaler": "MaxAbsScaler",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.6467,
+      "fold_mean_pr_auc": 0.6753,
+      "ci95": [
+        0.5354,
+        0.7668
+      ]
+    },
+    {
+      "dedup": "raw_16066",
+      "n_unique_rows": 16066,
+      "n_repetitions": 3,
+      "stage": "iv_neardup_merged_5fold",
+      "scaler": "passthrough",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.4906,
+      "fold_mean_pr_auc": 0.5507,
+      "ci95": [
+        0.3452,
+        0.6533
+      ]
+    },
+    {
+      "dedup": "raw_16066",
+      "n_unique_rows": 16066,
+      "n_repetitions": 3,
+      "stage": "iv_neardup_merged_5fold",
+      "scaler": "MaxAbsScaler",
+      "model_variant": "uncalibrated LinearSVC (ROS, full_features)",
+      "pooled_pr_auc": 0.5147,
+      "fold_mean_pr_auc": 0.5693,
+      "ci95": [
+        0.3752,
+        0.677
+      ]
+    }
+  ],
+  "c3_paired_ablation": {
+    "uncal_ros_text_minus_full_passthrough": {
+      "n_display": "16,048 unique rows x 3 repetitions",
+      "variant_a": "uncalibrated LinearSVC (ROS, text_only)",
+      "variant_b": "uncalibrated LinearSVC (ROS, full_features passthrough)",
+      "pr_auc_a": 0.6486,
+      "pr_auc_a_ci95": [
+        0.5611,
+        0.7351
+      ],
+      "pr_auc_b": 0.5792,
+      "pr_auc_b_ci95": [
+        0.4354,
+        0.7244
+      ],
+      "diff_a_minus_b": 0.0694,
+      "diff_ci95": [
+        -0.0332,
+        0.1563
+      ],
+      "excludes_zero": false
+    },
+    "uncal_ros_text_minus_full_maxabs": {
+      "n_display": "16,048 unique rows x 3 repetitions",
+      "variant_a": "uncalibrated LinearSVC (ROS, text_only)",
+      "variant_b": "uncalibrated LinearSVC (ROS, full_features MaxAbsScaler)",
+      "pr_auc_a": 0.6486,
+      "pr_auc_a_ci95": [
+        0.5611,
+        0.7351
+      ],
+      "pr_auc_b": 0.636,
+      "pr_auc_b_ci95": [
+        0.5146,
+        0.7618
+      ],
+      "diff_a_minus_b": 0.0126,
+      "diff_ci95": [
+        -0.0614,
+        0.0734
+      ],
+      "excludes_zero": false
+    },
+    "cal_bal_text_minus_full_maxabs": {
+      "n_display": "16,048 unique rows x 3 repetitions",
+      "variant_a": "calibrated LinearSVC (balanced, sigmoid cv=3, text_only \u2014 served architecture)",
+      "variant_b": "calibrated LinearSVC (balanced, sigmoid cv=3, full_features MaxAbsScaler)",
+      "pr_auc_a": 0.6169,
+      "pr_auc_a_ci95": [
+        0.5075,
+        0.7248
+      ],
+      "pr_auc_b": 0.6075,
+      "pr_auc_b_ci95": [
+        0.4774,
+        0.7434
+      ],
+      "diff_a_minus_b": 0.0093,
+      "diff_ci95": [
+        -0.0821,
+        0.0792
+      ],
+      "excludes_zero": false,
+      "brier_a": 0.02634,
+      "brier_b": 0.02833,
+      "brier_constant_prior": 0.04268
+    }
+  },
+  "note": "In C.3 calibrated CV, outer-fold TF-IDF/OHE/MaxAbsScaler was shared across the 3 inner Platt folds for runtime efficiency; zero outer validation rows are touched.",
+  "elapsed_seconds": 1676.9
+}

@@ -16,15 +16,23 @@ A machine-learning web application (Flask + scikit-learn) that flags risk signal
 
 Generated reproducibly by `python evaluate.py` (see [docs/EVALUATION.md](docs/EVALUATION.md) and `reports/evaluation.json`) on EMSCAD (`17,880` raw rows → `16,048` exact-deduped rows, SHA-256 `59253295...BF60`), `seeds = 42, 123, 2026`, 1,000-rep company-group bootstrap:
 
-| Evaluation Stage | n | Grouped | SVC PR-AUC (95% CI) | LogReg PR-AUC | Paired SVC − LogReg (95% CI) | Accuracy (Majority Baseline) | P / R / F1 / Spec |
+| Evaluation Stage (`uncalibrated LinearSVC, ROS, full_features, passthrough`) | n | Grouped | SVC PR-AUC (95% CI) | LogReg PR-AUC | Paired SVC − LogReg (95% CI) | Accuracy (Majority Baseline) | P / R / F1 / Spec |
 |---|---|---|---|---|---|---|---|
 | `i_random_5fold_raw` | `17,880 unique rows x 3 repetitions` | No | `0.8806` `[0.8612, 0.8980]` | `0.8632` | `+0.0174` `[+0.0096, +0.0251]` | `0.9749` (`0.9516`) | `0.6892 / 0.8784 / 0.7724 / 0.9798` |
 | `ii_random_5fold_exact_dedup` | `16,048 unique rows x 3 repetitions` | No | `0.8514` `[0.8283, 0.8732]` | `0.8146` | `+0.0368` `[+0.0279, +0.0460]` | `0.9740` (`0.9553`) | `0.6627 / 0.8512 / 0.7452 / 0.9797` |
 | **`iii_company_grouped_5fold`** | **`16,048 unique rows x 3 repetitions`** | **Yes** | **`0.5875`** `[0.4582, 0.7203]` | `0.5527` | `+0.0348` `[+0.0171, +0.0529]` | `0.9307` (`0.9553`) | `0.3588 / 0.7006 / 0.4746 / 0.9414` |
 | **`iv_neardup_merged_5fold` (`cos > 0.90`)** | **`16,048 unique rows x 3 repetitions`** | **Yes** | **`0.4704`** `[0.3205, 0.6572]` | `0.4547` | `+0.0157` `[-0.0262, +0.0780]` | `0.9314` (`0.9553`) | `0.3523 / 0.6383 / 0.4540 / 0.9451` |
 
-- **Probability calibration (`iii_company_grouped_5fold`, seed `42`, `sigmoid`, `cv=3`):** Served **text-only** calibrated `LinearSVC` achieved PR-AUC **`0.6138`**, ROC-AUC **`0.9138`**, Brier score **`0.02660`**, outperforming the full-feature calibrated `LinearSVC` (PR-AUC `0.6012`, Brier **`0.02852`**), constant-prior reference (**`0.04268`**), calibrated LogisticRegression (**`0.03175`**), and uncalibrated balanced LogisticRegression (**`0.06979`**).
-- **Metadata ablation (company-grouped 5-fold, 3 seeds):** `text_only` achieved PR-AUC **`0.6486`** `[0.5611, 0.7351]` (F1 `0.5960`) vs `full_features` **`0.5875`** `[0.4582, 0.7203]` (F1 `0.4746`).
+*(Reconciliation note: using the independent audit's unstripped `text_all` dedup `16,066` rows / `4,795` groups and `MaxAbsScaler` yields `ii: 0.8497 / 0.8777`, `iii: 0.6137 / 0.6467`, `iv: 0.4906 / 0.5147`; see [docs/EVALUATION.md](docs/EVALUATION.md) and `reports/reconciliation.json`.)*
+
+- **Probability calibration (`iii_company_grouped_5fold`, `sigmoid`, `cv=3`):**
+  - **Served architecture — `calibrated LinearSVC (balanced, text_only)`:** 3-seed pooled PR-AUC **`0.6169`** `[0.5075, 0.7248]`, Brier **`0.02634`** (seed 42 single-pass: PR-AUC `0.6138`, ROC-AUC `0.9138`, Brier `0.02660`).
+  - `calibrated LinearSVC (balanced, full_features, MaxAbsScaler)`: 3-seed pooled PR-AUC **`0.6075`** `[0.4774, 0.7434]`, Brier **`0.02833`** (seed 42 single-pass: PR-AUC `0.6012`, Brier `0.02852`).
+  - Reference baselines (seed 42): constant prior Brier **`0.04268`**, `calibrated LogisticRegression (full_features, MaxAbsScaler)` Brier **`0.03175`**, `uncalibrated balanced LogisticRegression` Brier **`0.06979`**. (Unscaled `passthrough` collapsed calibrated SVC to PR-AUC `0.1612` due to liblinear non-convergence; fixed by `MaxAbsScaler` and `text_only=True`.)
+- **Paired metadata ablation (`iii_company_grouped_5fold`, `16,048 unique rows x 3 repetitions`, 1,000-rep company-group bootstrap):**
+  - `calibrated LinearSVC (balanced, text_only)` minus `calibrated LinearSVC (balanced, full_features MaxAbsScaler)`: **`+0.0093`** **`[-0.0821, +0.0792]`** (CI includes zero).
+  - `uncalibrated LinearSVC (ROS, text_only)` minus `full_features (MaxAbsScaler)`: **`+0.0126`** **`[-0.0614, +0.0734]`** (CI includes zero); minus `full_features (passthrough)`: **`+0.0694`** **`[-0.0332, +0.1563]`** (CI includes zero).
+  - Choosing `text_only=True` is motivated by **spoofed-metadata resistance** and clean convergence (`0` warnings), **not** a statistically significant PR-AUC gain.
 - **Default threshold:** `0.30` (configurable via `FRAUD_THRESHOLD` env var in `(0, 1)`). Notice that on raw imbalanced data, a majority-class baseline predicting "all real" achieves `0.9553` accuracy while catching zero fraud; always evaluate with PR-AUC, precision, recall, and F1.
 
 ## Known Limitations
