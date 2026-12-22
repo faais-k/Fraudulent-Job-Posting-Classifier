@@ -1,16 +1,17 @@
 import pandas as pd
 
-from sklearn.model_selection import train_test_split
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
+from sklearn.model_selection import StratifiedGroupKFold, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.feature_extraction.text import TfidfVectorizer, CountVectorizer
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.preprocessing import MaxAbsScaler, OneHotEncoder
 from sklearn.svm import LinearSVC
-from sklearn.metrics import classification_report
+from sklearn.metrics import average_precision_score, brier_score_loss, classification_report
 from sklearn.feature_selection import chi2
 
-from imblearn.over_sampling import RandomOverSampler
-
+import hashlib
+import sklearn
 import joblib
 import numpy as np
 import json
@@ -165,6 +166,52 @@ def generate_red_flag_patterns(df: pd.DataFrame,
     print(f"Saved top {len(top_terms)} red-flag patterns to {output_path}")
 
 
+def build_calibrated_pipeline(cat_cols, num_cols, seed: int = 42, cv: int = 3, text_only: bool = True) -> CalibratedClassifierCV:
+    """Create a Platt-calibrated (sigmoid) LinearSVC pipeline.
+
+    Defaults to text_only=True because company-grouped CV showed metadata/length
+    features slightly lowered PR-AUC (0.6012 vs 0.6138), worsened Brier score
+    (0.02852 vs 0.02660), and allowed spoofed legitimate metadata to flip a
+    scam probe from 0.7208 (High) to 0.1666 (Low). With text_only=True, the
+    same spoofed-metadata probe stayed at 0.8118 (delta -0.0533).
+    """
+    transformers = [
+        ("text", TfidfVectorizer(stop_words="english", max_features=10000), "text_all"),
+    ]
+    if not text_only:
+        transformers.append(("categorical", OneHotEncoder(handle_unknown="ignore"), cat_cols))
+        transformers.append(("numeric", MaxAbsScaler(), num_cols))
+    preprocessor = ColumnTransformer(transformers=transformers)
+    base = Pipeline(
+        steps=[
+            ("preprocess", preprocessor),
+            ("clf", LinearSVC(class_weight="balanced", random_state=seed)),
+        ]
+    )
+    return CalibratedClassifierCV(estimator=base, method="sigmoid", cv=cv)
+
+
+def _dedup_and_group(df: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:
+    key = df["text_all"].fillna("").astype(str).str.strip()
+    dedup = df.loc[~key.duplicated(keep="first")].reset_index(drop=True)
+    groups = []
+    for idx, val in enumerate(dedup["company_profile"].fillna("").astype(str)):
+        norm = " ".join(val.lower().split())
+        if not norm:
+            groups.append(f"__empty_{idx}")
+        else:
+            groups.append(f"co_{hashlib.sha1(norm.encode('utf-8')).hexdigest()[:16]}")
+    return dedup, np.asarray(groups, dtype=object)
+
+
+def _file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest().upper()
+
+
 def main():
     print("Loading data...")
     df = load_data(DATA_PATH)
@@ -172,7 +219,6 @@ def main():
     print("Preprocessing dataframe...")
     df = preprocess_dataframe(df)
 
-    
     cat_cols = [
         "employment_type",
         "required_experience",
@@ -191,37 +237,51 @@ def main():
         "benefits_len",
     ]
 
-    # Features & target
-    X = df[["text_all"] + cat_cols + num_cols]
-    y = df["fraudulent"]
+    # Exact deduplication + company-grouped split (consistent with evaluate.py)
+    dedup_df, groups = _dedup_and_group(df)
+    X = dedup_df[["text_all"] + cat_cols + num_cols]
+    y = dedup_df["fraudulent"].astype(int)
 
-    print("Train-test split...")
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.2, stratify=y, random_state=42
-    )
+    print("Company-grouped 80/20 split...")
+    splitter = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)
+    train_idx, test_idx = next(splitter.split(X, y, groups))
+    X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
+    y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
 
-    print("Applying RandomOverSampler on training data...")
-    ros = RandomOverSampler(random_state=42)
-    X_train_res, y_train_res = ros.fit_resample(X_train, y_train)
-
-    print("Building pipeline...")
-    model = build_pipeline(cat_cols, num_cols)
+    print("Building calibrated text-only pipeline (sigmoid, cv=3, true class prior)...")
+    model = build_calibrated_pipeline(cat_cols, num_cols, seed=42, cv=3, text_only=True)
 
     print("Training model...")
-    model.fit(X_train_res, y_train_res)
+    model.fit(X_train, y_train)
 
-    print("Evaluating on test set...")
-    y_pred = model.predict(X_test)
-    print(classification_report(y_test, y_pred))
+    print("Evaluating on grouped holdout...")
+    default_threshold = 0.30
+    probs = model.predict_proba(X_test)[:, 1]
+    y_pred = (probs >= default_threshold).astype(int)
+    print(f"PR-AUC: {average_precision_score(y_test, probs):.4f} | Brier: {brier_score_loss(y_test, probs):.5f}")
+    print(classification_report(y_test, y_pred, zero_division=0))
 
     print(f"Saving model to {MODEL_PATH} ...")
     joblib.dump(model, MODEL_PATH)
 
+    meta = {
+        "cat_cols": cat_cols,
+        "num_cols": num_cols,
+        "text_only": True,
+        "calibrated": True,
+        "calibration_method": "sigmoid",
+        "calibration_cv": 3,
+        "default_threshold": default_threshold,
+        "min_description_chars": 30,
+        "sklearn_version": sklearn.__version__,
+        "dataset_sha256": _file_sha256(DATA_PATH),
+    }
     print(f"Saving metadata to {META_PATH} ...")
-    joblib.dump({"cat_cols": cat_cols, "num_cols": num_cols}, META_PATH)
+    joblib.dump(meta, META_PATH)
 
-    # Generate red-flag patterns JSON for Flask app
-    generate_red_flag_patterns(df, RED_FLAGS_PATH, top_n=50)
+    # Fit chi2 red-flag mining on training split only to prevent test-set leakage
+    train_df = X_train.assign(fraudulent=y_train)
+    generate_red_flag_patterns(train_df, RED_FLAGS_PATH, top_n=50)
 
     print("Done.")
 

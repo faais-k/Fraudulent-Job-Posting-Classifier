@@ -1,9 +1,13 @@
 from flask import Flask, request, jsonify, render_template
+from pydantic import ValidationError
+from werkzeug.exceptions import BadRequest
 import joblib
 import pandas as pd
 import os
 import json
 import difflib
+
+from validation import JobPostingInput, format_validation_errors
 
 
 # Load model and metadata
@@ -17,6 +21,74 @@ model = joblib.load(model_path)
 meta = joblib.load(meta_path)
 cat_cols = meta["cat_cols"]
 num_cols = meta["num_cols"]
+DEFAULT_THRESHOLD = float(meta.get("default_threshold", 0.30))
+MIN_DESCRIPTION_CHARS = int(meta.get("min_description_chars", 30))
+
+
+def get_fraud_threshold() -> float:
+    """Return configured classification threshold in (0, 1), defaulting safely."""
+    raw = os.getenv("FRAUD_THRESHOLD", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if 0.0 < val < 1.0:
+                return val
+        except ValueError:
+            pass
+    return DEFAULT_THRESHOLD
+
+
+def score_posting(X_new: pd.DataFrame) -> dict:
+    """Compute calibrated probability (when supported), risk score, and prediction."""
+    threshold = get_fraud_threshold()
+    if hasattr(model, "predict_proba"):
+        prob = float(model.predict_proba(X_new)[0, 1])
+        risk_score = round(prob * 100.0, 1)
+        base_pred = int(prob >= threshold)
+        if prob >= 0.70:
+            risk_level_short = "High"
+            risk_level_long = "High – Elevated Fraud Risk Indicators"
+        elif prob >= threshold:
+            risk_level_short = "Medium"
+            risk_level_long = "Medium – Moderate Risk Indicators (Review Carefully)"
+        else:
+            risk_level_short = "Low"
+            risk_level_long = "Low – Lower Risk Indicators (Not a Guarantee)"
+        return {
+            "prediction": base_pred,
+            "calibrated_probability": round(prob, 4),
+            "risk_score": risk_score,
+            "threshold": threshold,
+            "model_calibrated": True,
+            "risk_level_short": risk_level_short,
+            "risk_level_long": risk_level_long,
+        }
+
+    # Backwards-compatible fallback for uncalibrated decision_function models
+    margin = float(model.decision_function(X_new)[0])
+    clipped = max(min(margin, 5.0), -5.0)
+    risk_score = round((clipped + 5.0) / 10.0 * 100.0, 1)
+    if margin > 0.8:
+        base_pred = 1
+        risk_level_short = "High"
+        risk_level_long = "High – Elevated Fraud Risk Indicators"
+    elif margin < -0.8:
+        base_pred = 0
+        risk_level_short = "Low"
+        risk_level_long = "Low – Lower Risk Indicators (Not a Guarantee)"
+    else:
+        base_pred = int(model.predict(X_new)[0])
+        risk_level_short = "Medium"
+        risk_level_long = "Medium – Moderate Risk Indicators (Review Carefully)"
+    return {
+        "prediction": base_pred,
+        "calibrated_probability": None,
+        "risk_score": risk_score,
+        "threshold": threshold,
+        "model_calibrated": False,
+        "risk_level_short": risk_level_short,
+        "risk_level_long": risk_level_long,
+    }
 
 app = Flask(__name__)
 
@@ -128,60 +200,34 @@ def home():
 @app.route("/predict", methods=["POST"])
 def predict():
     try:
-        # Read form fields
-        title = request.form.get("title", "").strip()
-        description = request.form.get("description", "").strip()
-        requirements = request.form.get("requirements", "").strip()
-        company_profile = request.form.get("company_profile", "").strip()
-        benefits = request.form.get("benefits", "").strip()
+        # Validate form fields with shared Pydantic schema
+        raw_form = {k: request.form.get(k) for k in request.form.keys()}
+        try:
+            posting = JobPostingInput.model_validate(raw_form)
+        except ValidationError as exc:
+            details = format_validation_errors(exc)
+            msg = "; ".join(f"{d['field']}: {d['message']}" for d in details)
+            return render_template("index.html", error=f"Invalid input — {msg}"), 422
 
-        employment_type = request.form.get("employment_type", "Unknown").strip()
-        required_experience = request.form.get("required_experience", "Unknown").strip()
-        required_education = request.form.get("required_education", "Unknown").strip()
-        industry = request.form.get("industry", "Unknown").strip()
-        function = request.form.get("function", "Unknown").strip()
+        title = posting.title
+        company_profile = posting.company_profile
+        industry = posting.industry
+        has_company_logo = posting.has_company_logo
+        telecommuting = posting.telecommuting
+        text_all = posting.combined_text()
 
-        has_company_logo = int(request.form.get("has_company_logo", "0"))
-        has_questions = int(request.form.get("has_questions", "0"))
-        telecommuting = int(request.form.get("telecommuting", "0"))
-
-        # Combine text
-        text_all = " ".join([
-            title,
-            description,
-            requirements,
-            company_profile,
-            benefits
-        ]).strip()
-
-        # Create length-based features
-        desc_len = len(description)
-        req_len = len(requirements)
-        profile_len = len(company_profile)
-        benefits_len = len(benefits)
-
-        # Basic validation
-        words = text_all.split()
-        if len(words) < 5 or len(text_all) < 30:
-            return render_template("index.html", 
-                error="Input too short or low-information. Please provide a proper job description.")
+        # Abstain instead of returning a confident label when description is too short
+        if len(posting.description) < MIN_DESCRIPTION_CHARS or len(text_all.split()) < 5:
+            return render_template(
+                "index.html",
+                error=(
+                    f"Insufficient information: please provide a job description of at least "
+                    f"{MIN_DESCRIPTION_CHARS} characters and 5 words."
+                ),
+            ), 400
 
         # Build dataframe for model
-        X_new = pd.DataFrame([{
-            "text_all": text_all,
-            "employment_type": employment_type,
-            "required_experience": required_experience,
-            "required_education": required_education,
-            "industry": industry,
-            "function": function,
-            "has_company_logo": has_company_logo,
-            "has_questions": has_questions,
-            "telecommuting": telecommuting,
-            "desc_len": desc_len,
-            "req_len": req_len,
-            "profile_len": profile_len,
-            "benefits_len": benefits_len
-        }])
+        X_new = pd.DataFrame([posting.to_feature_row()])
 
         # Red flag phrase scanning
         text_lower = text_all.lower()
@@ -204,38 +250,19 @@ def predict():
         else:
             personal_risk = "Low"
 
-        # Model confidence & risk level
-        score = float(model.decision_function(X_new)[0])
+        # Model calibrated probability & risk level (decision support only)
+        scored = score_posting(X_new)
+        base_pred = scored["prediction"]
+        risk_level = scored["risk_level_long"]
+        fraud_semantic_score = scored["risk_score"]
 
-        high_thr = 0.8
-        low_thr = -0.8
-
-        if score > high_thr:
-            base_pred = 1
-            risk_level = "High – Strong Fraud Indicators"
-        elif score < low_thr:
-            base_pred = 0
-            risk_level = "Low – Likely Genuine"
-        else:
-            base_pred = int(model.predict(X_new)[0])
-            risk_level = "Medium – Suspicious / Low Confidence"
-
-        # Semantic fraud score (0-100) based on SVM margin
-        # Clamp score to a reasonable range, e.g., [-5, 5]
-        max_abs_margin = 5.0
-        clipped = max(min(score, max_abs_margin), -max_abs_margin)
-        # Map [-max_abs_margin, max_abs_margin] -> [0, 100]
-        fraud_semantic_score = (clipped + max_abs_margin) / (2 * max_abs_margin) * 100
-        fraud_semantic_score = round(fraud_semantic_score, 1)
-
-
-        # Force Fraud Classification if Personal Data Requested
+        # Flag as elevated risk if sensitive personal data is requested
         if personal_hits:
             base_pred = 1
-            risk_level = "High – This posting requests sensitive personal information"
+            risk_level = "High – Posting requests sensitive personal information"
 
         # Make sure label is consistent with final base_pred
-        label = "Fraudulent" if base_pred == 1 else "Real"
+        label = "Elevated Risk" if base_pred == 1 else "Lower Risk"
 
         # Employer credibility score (0-100)
         employer_name = title
@@ -254,6 +281,9 @@ def predict():
                                personal_risk=personal_risk,
                                risk_level=risk_level,
                                fraud_semantic_score=fraud_semantic_score,
+                               calibrated_probability=scored["calibrated_probability"],
+                               threshold=scored["threshold"],
+                               model_calibrated=scored["model_calibrated"],
                                employer_credibility=employer_credibility)
 
 
@@ -267,68 +297,61 @@ def predict():
 # API Route
 @app.route("/predict_api", methods=["POST"])
 def predict_api():
+    if not request.is_json:
+        return jsonify({"error": "Request Content-Type must be application/json."}), 415
 
-    data = request.get_json(force=True)
+    try:
+        data = request.get_json(silent=False)
+    except BadRequest:
+        return jsonify({"error": "Malformed JSON payload."}), 400
 
-    title = data.get("title", "")
-    description = data.get("description", "")
-    requirements = data.get("requirements", "")
-    company_profile = data.get("company_profile", "")
-    benefits = data.get("benefits", "")
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON payload must be an object."}), 400
 
-    employment_type = data.get("employment_type", "Unknown")
-    required_experience = data.get("required_experience", "Unknown")
-    required_education = data.get("required_education", "Unknown")
-    industry = data.get("industry", "Unknown")
-    function = data.get("function", "Unknown")
+    try:
+        posting = JobPostingInput.model_validate(data)
+    except ValidationError as exc:
+        return jsonify(
+            {"error": "Validation failed", "details": format_validation_errors(exc)}
+        ), 422
 
-    has_company_logo = int(data.get("has_company_logo", 1))
-    has_questions = int(data.get("has_questions", 0))
-    telecommuting = int(data.get("telecommuting", 0))
+    if len(posting.description) < MIN_DESCRIPTION_CHARS:
+        return jsonify({
+            "status": "insufficient_information",
+            "prediction": None,
+            "risk_level": "Insufficient Information",
+            "risk_score": None,
+            "calibrated_probability": None,
+            "threshold": get_fraud_threshold(),
+            "min_description_chars": MIN_DESCRIPTION_CHARS,
+            "message": (
+                f"Job description must be at least {MIN_DESCRIPTION_CHARS} characters "
+                "to produce a risk estimate."
+            ),
+        })
 
-    text_all = " ".join([
-        title,
-        description,
-        requirements,
-        company_profile,
-        benefits
-    ]).strip()
+    X_new = pd.DataFrame([posting.to_feature_row()])
 
-    desc_len = len(description)
-    req_len = len(requirements)
-    profile_len = len(company_profile)
-    benefits_len = len(benefits)
-
-    X_new = pd.DataFrame([{
-        "text_all": text_all,
-        "employment_type": employment_type,
-        "required_experience": required_experience,
-        "required_education": required_education,
-        "industry": industry,
-        "function": function,
-        "has_company_logo": has_company_logo,
-        "has_questions": has_questions,
-        "telecommuting": telecommuting,
-        "desc_len": desc_len,
-        "req_len": req_len,
-        "profile_len": profile_len,
-        "benefits_len": benefits_len
-    }])
-
-    score = float(model.decision_function(X_new)[0])
-
-    if score > 0.8:
-        risk_level = "High"
-    elif score < -0.8:
-        risk_level = "Low"
-    else:
-        risk_level = "Medium"
+    scored = score_posting(X_new)
 
     return jsonify({
-        "prediction": int(model.predict(X_new)[0]),
-        "risk_level": risk_level
+        "status": "ok",
+        "prediction": scored["prediction"],
+        "risk_level": scored["risk_level_short"],
+        "risk_score": scored["risk_score"],
+        "calibrated_probability": scored["calibrated_probability"],
+        "threshold": scored["threshold"],
+        "model_calibrated": scored["model_calibrated"],
     })
 
 
+def get_server_config() -> dict:
+    """Resolve Flask runtime configuration with safe localhost, non-debug defaults."""
+    debug = os.getenv("FLASK_DEBUG", "false").lower() in {"1", "true", "yes"}
+    host = os.getenv("FLASK_HOST", "127.0.0.1")
+    port = int(os.getenv("FLASK_PORT", "5000"))
+    return {"host": host, "port": port, "debug": debug}
+
+
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(**get_server_config())
