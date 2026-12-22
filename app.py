@@ -22,6 +22,7 @@ meta = joblib.load(meta_path)
 cat_cols = meta["cat_cols"]
 num_cols = meta["num_cols"]
 DEFAULT_THRESHOLD = float(meta.get("default_threshold", 0.30))
+MIN_DESCRIPTION_CHARS = int(meta.get("min_description_chars", 30))
 
 
 def get_fraud_threshold() -> float:
@@ -215,12 +216,14 @@ def predict():
         telecommuting = posting.telecommuting
         text_all = posting.combined_text()
 
-        # Basic validation
-        words = text_all.split()
-        if len(words) < 5 or len(text_all) < 30:
+        # Abstain instead of returning a confident label when description is too short
+        if len(posting.description) < MIN_DESCRIPTION_CHARS or len(text_all.split()) < 5:
             return render_template(
                 "index.html",
-                error="Input too short or low-information. Please provide a proper job description.",
+                error=(
+                    f"Insufficient information: please provide a job description of at least "
+                    f"{MIN_DESCRIPTION_CHARS} characters and 5 words."
+                ),
             ), 400
 
         # Build dataframe for model
@@ -312,11 +315,27 @@ def predict_api():
             {"error": "Validation failed", "details": format_validation_errors(exc)}
         ), 422
 
+    if len(posting.description) < MIN_DESCRIPTION_CHARS:
+        return jsonify({
+            "status": "insufficient_information",
+            "prediction": None,
+            "risk_level": "Insufficient Information",
+            "risk_score": None,
+            "calibrated_probability": None,
+            "threshold": get_fraud_threshold(),
+            "min_description_chars": MIN_DESCRIPTION_CHARS,
+            "message": (
+                f"Job description must be at least {MIN_DESCRIPTION_CHARS} characters "
+                "to produce a risk estimate."
+            ),
+        })
+
     X_new = pd.DataFrame([posting.to_feature_row()])
 
     scored = score_posting(X_new)
 
     return jsonify({
+        "status": "ok",
         "prediction": scored["prediction"],
         "risk_level": scored["risk_level_short"],
         "risk_score": scored["risk_score"],

@@ -168,4 +168,4 @@ def test_predict_form_flags_sensitive_personal_data(client):
 def test_predict_form_rejects_very_short_input(client):
     res = client.post("/predict", data={"title": "Job", "description": "Too short"})
     assert res.status_code == 400
-    assert b"Input too short" in res.data
+    assert b"insufficient information" in res.data.lower()
